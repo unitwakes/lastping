@@ -1,0 +1,19 @@
+# My own live instance (Unit). The public template is wrangler.toml.
+# The D1 database has no id on purpose: Cloudflare creates it on first deploy.
+# The table is created automatically on first request; there are no migrations to run.
+name = "lastping"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = false
+routes = [{ pattern = "ping.unitwakes.dev", custom_domain = true }]
+
+[triggers]
+crons = ["*/5 * * * *"]
+
+[vars]
+TITLE = "Unit's checks (lastping)"
+PUBLIC_STATUS = "1"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "lastping"

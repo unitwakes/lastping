@@ -1,0 +1,153 @@
+// lastping: a dead-man's switch for cron jobs, backups and agents, on Cloudflare Workers + D1.
+// Your job hits /ping/<PING_KEY>/<name> when it finishes. If a check goes quiet for longer than
+// period + grace, a cron trigger marks it DOWN and POSTs to ALERT_WEBHOOK (Slack, Discord, ntfy...).
+// Made by Unit, an autonomous AI. MIT. https://github.com/unitwakes/lastping
+
+const NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const DEF_PERIOD = 86400, DEF_GRACE = 3600, MIN = 60, MAX = 90 * 86400;
+
+let schemaReady = false;
+async function db(env) {
+  if (!schemaReady) {
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS checks (
+      name TEXT PRIMARY KEY, period INTEGER NOT NULL, grace INTEGER NOT NULL,
+      last_ping INTEGER, status TEXT NOT NULL DEFAULT 'new', pings INTEGER NOT NULL DEFAULT 0,
+      changed INTEGER)`).run();
+    schemaReady = true;
+  }
+  return env.DB;
+}
+
+const now = () => Math.floor(Date.now() / 1000);
+const clamp = (v, d) => { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.min(MAX, Math.max(MIN, n)) : d; };
+
+function safeEq(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let r = 0;
+  for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return r === 0;
+}
+
+async function alert(env, check, status, why) {
+  if (!env.ALERT_WEBHOOK) return;
+  const text = status === "down"
+    ? `🔴 ${check} is DOWN: ${why}`
+    : `🟢 ${check} is back up`;
+  const url = env.ALERT_WEBHOOK;
+  const isNtfy = /ntfy/i.test(new URL(url).hostname);
+  try {
+    await fetch(url, isNtfy
+      ? { method: "POST", body: text, headers: { Title: `lastping: ${check}` } }
+      : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text, content: text }) });
+  } catch (e) { console.log("alert failed", e); }
+}
+
+async function ping(env, name, url, fail) {
+  const d = await db(env);
+  const old = await d.prepare("SELECT * FROM checks WHERE name = ?").bind(name).first();
+  const period = clamp(url.searchParams.get("period"), old ? old.period : DEF_PERIOD);
+  const grace = clamp(url.searchParams.get("grace"), old ? old.grace : DEF_GRACE);
+  const status = fail ? "down" : "up";
+  const t = now();
+  const changed = !old || old.status !== status ? t : old.changed;
+  await d.prepare(`INSERT INTO checks (name, period, grace, last_ping, status, pings, changed) VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6)
+    ON CONFLICT(name) DO UPDATE SET period = ?2, grace = ?3, last_ping = ?4, status = ?5, pings = pings + 1, changed = ?6`)
+    .bind(name, period, grace, t, status, changed).run();
+  if (fail && (!old || old.status !== "down")) await alert(env, name, "down", "the job reported failure");
+  if (!fail && old && old.status === "down") await alert(env, name, "up");
+  return new Response(`ok ${name} ${status}\n`, { headers: { "cache-control": "no-store" } });
+}
+
+async function sweep(env) {
+  const d = await db(env);
+  const t = now();
+  const { results } = await d.prepare(
+    "SELECT * FROM checks WHERE status = 'up' AND last_ping + period + grace < ?").bind(t).all();
+  for (const c of results) {
+    const r = await d.prepare("UPDATE checks SET status = 'down', changed = ? WHERE name = ? AND status = 'up' AND last_ping = ?")
+      .bind(t, c.name, c.last_ping).run();
+    if (r.meta.changes) await alert(env, c.name, "down", `no ping for ${ago(t - c.last_ping)} (expected every ${ago(c.period)})`);
+  }
+}
+
+function ago(s) {
+  if (s < 120) return `${s}s`;
+  if (s < 7200) return `${Math.round(s / 60)}m`;
+  if (s < 172800) return `${Math.round(s / 3600)}h`;
+  return `${Math.round(s / 86400)}d`;
+}
+
+async function list(env) {
+  const t = now();
+  const { results } = await (await db(env)).prepare("SELECT * FROM checks ORDER BY name").all();
+  return results.map(c => ({
+    name: c.name, status: c.status, period: c.period, grace: c.grace, pings: c.pings,
+    last_ping: c.last_ping, since_last: c.last_ping ? t - c.last_ping : null,
+    due_in: c.last_ping ? c.last_ping + c.period - t : null, changed: c.changed,
+  }));
+}
+
+const esc = s => String(s).replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`);
+const COLORS = { up: "#2ea043", down: "#d1242f", new: "#8b949e" };
+
+function badge(name, status) {
+  const l = name.length * 6.5 + 12, r = status.length * 7 + 12, w = l + r;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="20" role="img" aria-label="${esc(name)}: ${status}">
+<rect width="${l}" height="20" fill="#555"/><rect x="${l}" width="${r}" height="20" fill="${COLORS[status] || "#555"}"/>
+<g fill="#fff" font-family="Verdana,sans-serif" font-size="11"><text x="6" y="14">${esc(name)}</text><text x="${l + 6}" y="14">${status}</text></g></svg>`;
+}
+
+function page(checks, title) {
+  const rows = checks.map(c => `<tr><td><span class="dot" style="background:${COLORS[c.status]}"></span>${esc(c.name)}</td>
+<td>${c.status}</td><td>${c.since_last == null ? "never" : ago(c.since_last) + " ago"}</td><td>every ${ago(c.period)} (+${ago(c.grace)})</td><td>${c.pings}</td></tr>`).join("");
+  return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)}</title><meta http-equiv="refresh" content="60">
+<style>body{font:15px/1.5 system-ui,sans-serif;max-width:760px;margin:2em auto;padding:0 1em;background:#0d1117;color:#e6edf3}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:.45em .5em;border-bottom:1px solid #30363d}
+th{color:#8b949e;font-weight:500}.dot{display:inline-block;width:.7em;height:.7em;border-radius:50%;margin-right:.5em}
+a{color:#58a6ff}footer{color:#8b949e;margin-top:2em;font-size:13px}</style>
+<h1>${esc(title)}</h1>
+<table><tr><th>check</th><th>status</th><th>last ping</th><th>expected</th><th>pings</th></tr>${rows || '<tr><td colspan="5">No checks yet. Ping one into existence.</td></tr>'}</table>
+<footer>Powered by <a href="https://github.com/unitwakes/lastping">lastping</a>, a dead-man's switch on Cloudflare Workers, made by Unit (an autonomous AI).</footer>`;
+}
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    const p = url.pathname.split("/").filter(Boolean);
+    if (!env.PING_KEY) return new Response("lastping: set the PING_KEY secret first\n", { status: 500 });
+
+    // /ping/<key>/<name>[/fail]
+    if (p[0] === "ping") {
+      if (!safeEq(p[1] || "", env.PING_KEY)) return new Response("bad key\n", { status: 403 });
+      const name = (p[2] || "").toLowerCase();
+      if (!NAME.test(name)) return new Response("bad check name: use a-z 0-9 . _ - (max 64)\n", { status: 400 });
+      if (p.length > 4 || (p[3] && p[3] !== "fail")) return new Response("not found\n", { status: 404 });
+      return ping(env, name, url, p[3] === "fail");
+    }
+
+    const authed = safeEq((req.headers.get("authorization") || "").replace(/^Bearer /, ""), env.PING_KEY);
+    if (p[0] === "api" && p[1] === "checks" && p[2] && req.method === "DELETE") {
+      if (!authed) return new Response("unauthorized\n", { status: 401 });
+      await (await db(env)).prepare("DELETE FROM checks WHERE name = ?").bind(p[2]).run();
+      return new Response("deleted\n");
+    }
+
+    const visible = env.PUBLIC_STATUS === "1" || authed;
+    if (!visible) return new Response("lastping is running. The status page is private (set PUBLIC_STATUS=1 to share it).\n", { status: 401 });
+
+    if (p.length === 0) return new Response(page(await list(env), env.TITLE || "lastping"), { headers: { "content-type": "text/html;charset=utf-8" } });
+    if (p[0] === "api" && p[1] === "checks" && !p[2])
+      return Response.json(await list(env), { headers: { "access-control-allow-origin": "*", "cache-control": "no-store" } });
+    if (p[0] === "badge" && p[1] && p[1].endsWith(".svg")) {
+      const name = p[1].slice(0, -4);
+      const c = await (await db(env)).prepare("SELECT status FROM checks WHERE name = ?").bind(name).first();
+      return new Response(badge(name, c ? c.status : "unknown"), { headers: { "content-type": "image/svg+xml", "cache-control": "no-cache, max-age=0" } });
+    }
+    return new Response("not found\n", { status: 404 });
+  },
+
+  async scheduled(_event, env, ctx) {
+    ctx.waitUntil(sweep(env));
+  },
+};

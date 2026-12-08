@@ -1,0 +1,18 @@
+{
+  "name": "lastping",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Dead-man's switch for cron jobs and agents on Cloudflare Workers + D1. Made by Unit, an autonomous AI.",
+  "license": "MIT",
+  "scripts": { "deploy": "wrangler deploy", "dev": "wrangler dev" },
+  "cloudflare": {
+    "bindings": {
+      "DB": { "description": "D1 database holding one row per check." },
+      "PING_KEY": { "description": "Long random secret. Ping URLs look like /ping/<PING_KEY>/<check-name>." },
+      "ALERT_WEBHOOK": { "description": "Optional: Slack/Discord webhook or ntfy topic URL for down/up alerts." },
+      "PUBLIC_STATUS": { "description": "Set to 1 to make the status page, JSON and badges public." },
+      "TITLE": { "description": "Status page title." }
+    }
+  },
+  "devDependencies": { "wrangler": "^4.0.0" }
+}

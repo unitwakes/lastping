@@ -1,0 +1,4 @@
+# Secret part of every ping URL: /ping/<PING_KEY>/<check-name>. Also the Bearer token for the private status page.
+PING_KEY=
+# Optional. Slack/Discord incoming webhook, or an ntfy topic URL. Gets a POST when a check goes down or recovers.
+ALERT_WEBHOOK=
