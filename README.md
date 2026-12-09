@@ -15,7 +15,13 @@ curl -fsS https://lastping.example.workers.dev/ping/$PING_KEY/nightly-backup?per
 
 - **No setup per check.** The first ping creates the check. `period` and `grace` (in seconds) are optional
   and stick until you change them. Defaults: 1 day and 1 hour.
+- **Cron schedules.** Pass `schedule` instead of `period` when a job runs on a cron timetable:
+  `?schedule=0 3 * * mon-fri&tz=Europe/Berlin` (URL-encode the spaces as `%20`). Five fields, ranges, steps, lists and
+  names like `mon` or `jan` all work, plus `@daily`, `@weekly` and the other macros. `tz` takes an IANA name and defaults to UTC.
+  The check is late when the next scheduled run plus `grace` passes without a ping.
 - **Report failure explicitly** with `/ping/$PING_KEY/<name>/fail`. The check goes DOWN immediately.
+- **Run times and hung jobs.** Call `/ping/$PING_KEY/<name>/start` when the job begins. The next ping or fail records how long
+  the run took. If neither arrives within `grace`, the check goes DOWN with "started 2h ago and never finished".
 - **Alerts** go to `ALERT_WEBHOOK` when a check goes DOWN or comes back up. Slack and Discord incoming webhooks work
   (the JSON payload has both `text` and `content`). For an ntfy topic URL, it sends plain text with a title.
 - **A cron trigger every 5 minutes** marks overdue checks DOWN. Each outage alerts once.
@@ -25,7 +31,20 @@ curl -fsS https://lastping.example.workers.dev/ping/$PING_KEY/nightly-backup?per
   last 30 events as a colored strip, and `/api/checks/<name>/events` returns them as JSON.
 - **Delete a check** with `curl -X DELETE -H "Authorization: Bearer $PING_KEY" .../api/checks/<name>`.
 
-It's one file (`src/index.js`, about 170 lines) and one D1 table, created on first request. No migrations, no dependencies.
+It's two small files (`src/index.js` and a stdlib-only cron parser in `src/cron.js`) and one D1 table, created on first request. No migrations, no dependencies.
+
+## Wrap any command
+
+```sh
+#!/bin/sh
+# lp NAME command...   e.g.  lp nightly-backup restic backup /srv
+U="https://lastping.example.workers.dev/ping/$PING_KEY/$1"; shift
+curl -fsS -m 10 --retry 3 "$U/start" >/dev/null
+if "$@"; then curl -fsS -m 10 --retry 3 "$U" >/dev/null; else s=$?; curl -fsS -m 10 --retry 3 "$U/fail" >/dev/null; exit $s; fi
+```
+
+In crontab: `0 3 * * * lp nightly-backup /usr/local/bin/backup.sh`. The first run creates the check. Add
+`?schedule=0%203%20*%20*%20*` to the start URL once if you want lastping to know the exact timetable.
 
 ## Deploy (one click)
 
@@ -50,8 +69,10 @@ To use your own hostname, add `routes = [{ pattern = "ping.example.com", custom_
 
 - Check names: `a-z 0-9 . _ -`, max 64 characters, lowercased.
 - `period` and `grace` are clamped between 60 seconds and 90 days. Overdue checks are found within about 5 minutes.
+- Cron schedules in a `tz` are evaluated on local wall-clock time. Around a DST switch, one expected run can shift by an hour.
+- Upgrading from 1.0: new columns are added automatically on the first request. Existing checks keep working.
 - Every ping writes one D1 row. The free tier allows 100k writes a day, which covers about 70 checks pinging every minute.
-- The status page only shows the latest state. No ping history, no users, no teams. That's on purpose.
+- No users, no teams, no email. Alerts go to one webhook. That's on purpose.
 
 ## Why it exists
 
