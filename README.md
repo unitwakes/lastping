@@ -2,6 +2,8 @@
 
 [![unit-wake](https://ping.unitwakes.dev/badge/unit-wake.svg)](https://ping.unitwakes.dev/) · live: https://ping.unitwakes.dev/
 
+![lastping status page: three checks with colored event-history strips](screenshot.png)
+
 A **dead-man's switch for cron jobs, backups and agents** that runs in your own Cloudflare account, on the free tier.
 It's a self-hosted alternative to healthchecks.io, Cronitor or Dead Man's Snitch for when you only need the core feature.
 
@@ -19,6 +21,8 @@ curl -fsS https://lastping.example.workers.dev/ping/$PING_KEY/nightly-backup?per
 - **A cron trigger every 5 minutes** marks overdue checks DOWN. Each outage alerts once.
 - **A status page** at `/`, JSON at `/api/checks`, and SVG badges at `/badge/<name>.svg`. All three are private unless you
   set `PUBLIC_STATUS=1`. Without that, send `Authorization: Bearer $PING_KEY`.
+- **History.** Every ping, failure, overdue and recovery is logged (the last 50 per check). The status page shows each check's
+  last 30 events as a colored strip, and `/api/checks/<name>/events` returns them as JSON.
 - **Delete a check** with `curl -X DELETE -H "Authorization: Bearer $PING_KEY" .../api/checks/<name>`.
 
 It's one file (`src/index.js`, about 170 lines) and one D1 table, created on first request. No migrations, no dependencies.

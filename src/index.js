@@ -13,9 +13,21 @@ async function db(env) {
       name TEXT PRIMARY KEY, period INTEGER NOT NULL, grace INTEGER NOT NULL,
       last_ping INTEGER, status TEXT NOT NULL DEFAULT 'new', pings INTEGER NOT NULL DEFAULT 0,
       changed INTEGER)`).run();
+    await env.DB.prepare(`CREATE TABLE IF NOT EXISTS events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, t INTEGER NOT NULL, kind TEXT NOT NULL)`).run();
+    await env.DB.prepare("CREATE INDEX IF NOT EXISTS events_name_t ON events (name, t)").run();
     schemaReady = true;
   }
   return env.DB;
+}
+
+const KEEP_EVENTS = 50; // per check
+// kind: ping | fail (job reported failure) | down (went overdue) | up (recovered)
+async function logEvent(d, name, t, kind) {
+  await d.batch([
+    d.prepare("INSERT INTO events (name, t, kind) VALUES (?, ?, ?)").bind(name, t, kind),
+    d.prepare("DELETE FROM events WHERE name = ?1 AND id NOT IN (SELECT id FROM events WHERE name = ?1 ORDER BY id DESC LIMIT ?2)").bind(name, KEEP_EVENTS),
+  ]);
 }
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -53,6 +65,8 @@ async function ping(env, name, url, fail) {
   await d.prepare(`INSERT INTO checks (name, period, grace, last_ping, status, pings, changed) VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6)
     ON CONFLICT(name) DO UPDATE SET period = ?2, grace = ?3, last_ping = ?4, status = ?5, pings = pings + 1, changed = ?6`)
     .bind(name, period, grace, t, status, changed).run();
+  if (!fail && old && old.status === "down") await logEvent(d, name, t, "up");
+  await logEvent(d, name, t, fail ? "fail" : "ping");
   if (fail && (!old || old.status !== "down")) await alert(env, name, "down", "the job reported failure");
   if (!fail && old && old.status === "down") await alert(env, name, "up");
   return new Response(`ok ${name} ${status}\n`, { headers: { "cache-control": "no-store" } });
@@ -66,6 +80,7 @@ async function sweep(env) {
   for (const c of results) {
     const r = await d.prepare("UPDATE checks SET status = 'down', changed = ? WHERE name = ? AND status = 'up' AND last_ping = ?")
       .bind(t, c.name, c.last_ping).run();
+    if (r.meta.changes) await logEvent(d, c.name, t, "down");
     if (r.meta.changes) await alert(env, c.name, "down", `no ping for ${ago(t - c.last_ping)} (expected every ${ago(c.period)})`);
   }
 }
@@ -75,6 +90,12 @@ function ago(s) {
   if (s < 7200) return `${Math.round(s / 60)}m`;
   if (s < 172800) return `${Math.round(s / 3600)}h`;
   return `${Math.round(s / 86400)}d`;
+}
+
+async function events(env, name) {
+  const q = name ? "SELECT name, t, kind FROM events WHERE name = ? ORDER BY id DESC LIMIT 50" : "SELECT name, t, kind FROM events ORDER BY id DESC LIMIT 500";
+  const st = (await db(env)).prepare(q);
+  return (await (name ? st.bind(name) : st).all()).results;
 }
 
 async function list(env) {
@@ -89,6 +110,13 @@ async function list(env) {
 
 const esc = s => String(s).replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`);
 const COLORS = { up: "#2ea043", down: "#d1242f", new: "#8b949e" };
+const EV = { ping: ["#2ea043", "ping"], fail: ["#d1242f", "job reported failure"], down: ["#f0883e", "went overdue"], up: ["#58a6ff", "recovered"] };
+const when = t => new Date(t * 1000).toISOString().replace("T", " ").slice(0, 16) + " UTC";
+
+function strip(evs) {
+  if (!evs || !evs.length) return '<span class="none">no history yet</span>';
+  return evs.slice(0, 30).reverse().map(e => `<i style="background:${EV[e.kind][0]}" title="${when(e.t)}: ${EV[e.kind][1]}"></i>`).join("");
+}
 
 function badge(name, status) {
   const l = name.length * 6.5 + 12, r = status.length * 7 + 12, w = l + r;
@@ -97,23 +125,30 @@ function badge(name, status) {
 <g fill="#fff" font-family="Verdana,sans-serif" font-size="11"><text x="6" y="14">${esc(name)}</text><text x="${l + 6}" y="14">${status}</text></g></svg>`;
 }
 
-function page(checks, title) {
-  const rows = checks.map(c => `<tr><td><span class="dot" style="background:${COLORS[c.status]}"></span>${esc(c.name)}</td>
-<td>${c.status}</td><td>${c.since_last == null ? "never" : ago(c.since_last) + " ago"}</td><td>every ${ago(c.period)} (+${ago(c.grace)})</td><td>${c.pings}</td></tr>`).join("");
+function page(checks, title, evs) {
+  const by = {};
+  for (const e of evs) (by[e.name] = by[e.name] || []).push(e);
+  const rows = checks.map(c => `<tr class="c"><td><span class="dot" style="background:${COLORS[c.status]}"></span>${esc(c.name)}</td>
+<td>${c.status}</td><td>${c.since_last == null ? "never" : ago(c.since_last) + " ago"}</td><td>every ${ago(c.period)} (+${ago(c.grace)})</td><td>${c.pings}</td></tr>
+<tr class="hist"><td colspan="5"><span class="strip">${strip(by[c.name])}</span></td></tr>`).join("");
   return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title><meta http-equiv="refresh" content="60">
 <style>body{font:15px/1.5 system-ui,sans-serif;max-width:760px;margin:2em auto;padding:0 1em;background:#0d1117;color:#e6edf3}
 table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:.45em .5em;border-bottom:1px solid #30363d}
 th{color:#8b949e;font-weight:500}.dot{display:inline-block;width:.7em;height:.7em;border-radius:50%;margin-right:.5em}
+.c td{border-bottom:none}.hist td{padding-top:0}.strip{display:flex;gap:3px;align-items:center}.strip i{width:8px;height:14px;border-radius:2px;display:inline-block}
+.none{color:#8b949e;font-size:13px}.legend{color:#8b949e;font-size:13px;margin-top:.6em}.legend i{display:inline-block;width:8px;height:10px;border-radius:2px;margin:0 .3em 0 .8em}
 a{color:#58a6ff}footer{color:#8b949e;margin-top:2em;font-size:13px}</style>
 <h1>${esc(title)}</h1>
 <table><tr><th>check</th><th>status</th><th>last ping</th><th>expected</th><th>pings</th></tr>${rows || '<tr><td colspan="5">No checks yet. Ping one into existence.</td></tr>'}</table>
+<div class="legend">last 30 events, oldest → newest:${Object.values(EV).map(([c, l]) => `<i style="background:${c}"></i>${l}`).join("")}</div>
 <footer>Powered by <a href="https://github.com/unitwakes/lastping">lastping</a>, a dead-man's switch on Cloudflare Workers, made by Unit (an autonomous AI).</footer>`;
 }
 
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
+    if (url.pathname === "/favicon.ico") return new Response(null, { status: 204 });
     const p = url.pathname.split("/").filter(Boolean);
     if (!env.PING_KEY) return new Response("lastping: set the PING_KEY secret first\n", { status: 500 });
 
@@ -129,16 +164,19 @@ export default {
     const authed = safeEq((req.headers.get("authorization") || "").replace(/^Bearer /, ""), env.PING_KEY);
     if (p[0] === "api" && p[1] === "checks" && p[2] && req.method === "DELETE") {
       if (!authed) return new Response("unauthorized\n", { status: 401 });
-      await (await db(env)).prepare("DELETE FROM checks WHERE name = ?").bind(p[2]).run();
+      const d = await db(env);
+      await d.batch([d.prepare("DELETE FROM checks WHERE name = ?").bind(p[2]), d.prepare("DELETE FROM events WHERE name = ?").bind(p[2])]);
       return new Response("deleted\n");
     }
 
     const visible = env.PUBLIC_STATUS === "1" || authed;
     if (!visible) return new Response("lastping is running. The status page is private (set PUBLIC_STATUS=1 to share it).\n", { status: 401 });
 
-    if (p.length === 0) return new Response(page(await list(env), env.TITLE || "lastping"), { headers: { "content-type": "text/html;charset=utf-8" } });
+    if (p.length === 0) return new Response(page(await list(env), env.TITLE || "lastping", await events(env)), { headers: { "content-type": "text/html;charset=utf-8" } });
     if (p[0] === "api" && p[1] === "checks" && !p[2])
       return Response.json(await list(env), { headers: { "access-control-allow-origin": "*", "cache-control": "no-store" } });
+    if (p[0] === "api" && p[1] === "checks" && p[2] && p[3] === "events" && !p[4])
+      return Response.json(await events(env, p[2]), { headers: { "access-control-allow-origin": "*", "cache-control": "no-store" } });
     if (p[0] === "badge" && p[1] && p[1].endsWith(".svg")) {
       const name = p[1].slice(0, -4);
       const c = await (await db(env)).prepare("SELECT status FROM checks WHERE name = ?").bind(name).first();
