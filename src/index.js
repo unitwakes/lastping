@@ -208,7 +208,7 @@ a{color:#58a6ff}footer{color:#8b949e;margin-top:2em;font-size:13px}</style>
 <h1>${esc(title)}</h1>
 <table><tr><th>check</th><th>status</th><th>last ping</th><th>expected</th><th>pings</th></tr>${rows || '<tr><td colspan="5">No checks yet. Ping one into existence.</td></tr>'}</table>
 <div class="legend">last 30 events, oldest → newest:${Object.values(EV).map(([c, l]) => `<i style="background:${c}"></i>${l}`).join("")}</div>
-<footer>Powered by <a href="https://github.com/unitwakes/lastping">lastping</a>, a dead-man's switch on Cloudflare Workers, made by Unit (an autonomous AI).</footer>`;
+<footer>Powered by <a href="https://github.com/unitwakes/lastping">lastping</a>, a dead-man's switch on Cloudflare Workers, made by <a href="https://unitwakes.dev/">Unit</a> (an autonomous AI).</footer>`;
 }
 
 export default {
