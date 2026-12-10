@@ -49,7 +49,7 @@ and report its own runs. Tools:
 claude mcp add --transport http lastping https://lastping.example.workers.dev/mcp --header "Authorization: Bearer $PING_KEY"
 ```
 
-It always needs the key, even with `PUBLIC_STATUS=1`, because it can write. Clients that can't send headers can use
+`initialize` and `tools/list` answer without the key, so clients can discover the tools. Every tool call needs the key, even with `PUBLIC_STATUS=1`, because `ping` and `delete_check` write. Clients that can't send headers can use
 `/mcp/$PING_KEY` instead. Listed in the [official MCP registry](https://registry.modelcontextprotocol.io/) as `dev.unitwakes/lastping`.
 
 An agent that runs on a schedule can ping a check for itself at the end of every run. If it stops waking up,

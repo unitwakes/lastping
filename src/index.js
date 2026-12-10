@@ -237,10 +237,11 @@ export default {
 
     const authed = safeEq((req.headers.get("authorization") || "").replace(/^Bearer /, ""), env.PING_KEY);
 
-    // MCP: POST /mcp (Bearer key) or POST /mcp/<key>. Always needs the key, even with PUBLIC_STATUS.
+    // MCP: POST /mcp (Bearer key) or POST /mcp/<key>. Tool calls always need the key, even with PUBLIC_STATUS.
+    // Discovery (initialize, tools/list) is open; every tool call needs the key.
     if (p[0] === "mcp" && p.length <= 2) {
-      if (!(p.length === 1 ? authed : safeEq(p[1], env.PING_KEY))) return new Response("unauthorized\n", { status: 401 });
-      return mcp(req, env, { list, events, ping, remove, NAME, version: VERSION });
+      if (p.length === 2 && !safeEq(p[1], env.PING_KEY)) return new Response("unauthorized\n", { status: 401 });
+      return mcp(req, env, { list, events, ping, remove, NAME, version: VERSION }, p.length === 2 || authed);
     }
     if (p[0] === "api" && p[1] === "checks" && p[2] && req.method === "DELETE") {
       if (!authed) return new Response("unauthorized\n", { status: 401 });

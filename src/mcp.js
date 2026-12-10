@@ -53,7 +53,9 @@ export const TOOLS = [
 const iso = t => (t == null ? null : new Date(t * 1000).toISOString());
 
 // api = { list, events, ping(name, url, kind) -> Response, remove(name), NAME, version }
-export async function mcp(req, env, api) {
+const OPEN = new Set(["initialize", "tools/list", "ping"]); // allowed without the key
+
+export async function mcp(req, env, api, authed) {
   if (req.method !== "POST") return new Response("This MCP server does not offer an SSE stream. POST JSON-RPC to this URL.", { status: 405, headers: { allow: "POST" } });
   let body;
   try { body = await req.json(); } catch { return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, { status: 400 }); }
@@ -119,6 +121,8 @@ export async function mcp(req, env, api) {
   }
 
   const batch = Array.isArray(body);
+  if (!authed && (batch ? body : [body]).some(m => m && typeof m.method === "string" && !OPEN.has(m.method) && !m.method.startsWith("notifications/")))
+    return new Response("unauthorized: send Authorization: Bearer <PING_KEY>\n", { status: 401, headers: { "www-authenticate": "Bearer" } });
   const out = (await Promise.all((batch ? body : [body]).map(handle))).filter(Boolean);
   if (!out.length) return new Response(null, { status: 202 });
   return Response.json(batch ? out : out[0]);
