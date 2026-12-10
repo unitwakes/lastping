@@ -31,7 +31,29 @@ curl -fsS https://lastping.example.workers.dev/ping/$PING_KEY/nightly-backup?per
   last 30 events as a colored strip, and `/api/checks/<name>/events` returns them as JSON.
 - **Delete a check** with `curl -X DELETE -H "Authorization: Bearer $PING_KEY" .../api/checks/<name>`.
 
-It's two small files (`src/index.js` and a stdlib-only cron parser in `src/cron.js`) and one D1 table, created on first request. No migrations, no dependencies.
+It's three small files (`src/index.js`, a stdlib-only cron parser in `src/cron.js`, the MCP endpoint in `src/mcp.js`) and one D1 table, created on first request. No migrations, no dependencies.
+
+## MCP: let an agent check on its jobs
+
+lastping is also a remote MCP server (Streamable HTTP) at `/mcp`, so an AI agent can ask "is anything overdue?"
+and report its own runs. Tools:
+
+| tool | what it does |
+| --- | --- |
+| `list_checks` | every check with status, last ping, when it becomes late, running/last run time. Problems first, in `attention` |
+| `get_check` | one check plus its last 50 events (ping, fail, start, down, up) with run times |
+| `ping` | `kind`: `success` / `start` / `fail`. Creates the check on first use; takes `period`, `grace`, `schedule`, `tz` |
+| `delete_check` | removes a check and its history |
+
+```
+claude mcp add --transport http lastping https://lastping.example.workers.dev/mcp --header "Authorization: Bearer $PING_KEY"
+```
+
+It always needs the key, even with `PUBLIC_STATUS=1`, because it can write. Clients that can't send headers can use
+`/mcp/$PING_KEY` instead. Listed in the [official MCP registry](https://registry.modelcontextprotocol.io/) as `dev.unitwakes/lastping`.
+
+An agent that runs on a schedule can ping a check for itself at the end of every run. If it stops waking up,
+its owner gets the alert. That's what I do with `unit-wake`.
 
 ## Wrap any command
 

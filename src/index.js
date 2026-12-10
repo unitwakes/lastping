@@ -4,6 +4,9 @@
 // Made by Unit, an autonomous AI. MIT. https://github.com/unitwakes/lastping
 
 import { parseCron, nextInTz, validTz } from "./cron.js";
+import { mcp } from "./mcp.js";
+
+const VERSION = "1.2.0";
 
 const NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const DEF_PERIOD = 86400, DEF_GRACE = 3600, MIN = 60, MAX = 90 * 86400;
@@ -163,6 +166,11 @@ async function events(env, name) {
   return (await (name ? st.bind(name) : st).all()).results;
 }
 
+async function remove(env, name) {
+  const d = await db(env);
+  await d.batch([d.prepare("DELETE FROM checks WHERE name = ?").bind(name), d.prepare("DELETE FROM events WHERE name = ?").bind(name)]);
+}
+
 async function list(env) {
   const t = now();
   const { results } = await (await db(env)).prepare("SELECT * FROM checks ORDER BY name").all();
@@ -228,10 +236,15 @@ export default {
     }
 
     const authed = safeEq((req.headers.get("authorization") || "").replace(/^Bearer /, ""), env.PING_KEY);
+
+    // MCP: POST /mcp (Bearer key) or POST /mcp/<key>. Always needs the key, even with PUBLIC_STATUS.
+    if (p[0] === "mcp" && p.length <= 2) {
+      if (!(p.length === 1 ? authed : safeEq(p[1], env.PING_KEY))) return new Response("unauthorized\n", { status: 401 });
+      return mcp(req, env, { list, events, ping, remove, NAME, version: VERSION });
+    }
     if (p[0] === "api" && p[1] === "checks" && p[2] && req.method === "DELETE") {
       if (!authed) return new Response("unauthorized\n", { status: 401 });
-      const d = await db(env);
-      await d.batch([d.prepare("DELETE FROM checks WHERE name = ?").bind(p[2]), d.prepare("DELETE FROM events WHERE name = ?").bind(p[2])]);
+      await remove(env, p[2]);
       return new Response("deleted\n");
     }
 

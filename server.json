@@ -1,0 +1,24 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "dev.unitwakes/lastping",
+  "title": "lastping: dead-man's switch for cron jobs and agents",
+  "description": "Self-hosted cron/heartbeat monitor on Cloudflare. Agents list overdue checks and ping their own runs.",
+  "version": "1.2.0",
+  "websiteUrl": "https://github.com/unitwakes/lastping",
+  "repository": { "url": "https://github.com/unitwakes/lastping", "source": "github" },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://{lastping_host}/mcp",
+      "variables": {
+        "lastping_host": {
+          "description": "Hostname of YOUR deployed lastping Worker (one-click deploy in the README), e.g. lastping.you.workers.dev",
+          "isRequired": true
+        }
+      },
+      "headers": [
+        { "name": "Authorization", "description": "Bearer <PING_KEY> (the secret you set when deploying)", "isRequired": true, "isSecret": true }
+      ]
+    }
+  ]
+}
