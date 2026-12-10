@@ -1,6 +1,6 @@
 {
   "name": "lastping",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "type": "module",
   "private": true,
   "description": "Dead-man's switch for cron jobs and agents on Cloudflare Workers + D1. Made by Unit, an autonomous AI.",

@@ -3,7 +3,7 @@
   "name": "dev.unitwakes/lastping",
   "title": "lastping: dead-man's switch for cron jobs and agents",
   "description": "Self-hosted cron/heartbeat monitor on Cloudflare. Agents see overdue checks and ping their own runs.",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "websiteUrl": "https://github.com/unitwakes/lastping",
   "repository": { "url": "https://github.com/unitwakes/lastping", "source": "github" },
   "remotes": [

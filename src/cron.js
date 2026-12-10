@@ -69,14 +69,24 @@ export function tzOffset(tz, t) {
   return (Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - t * 1000) / 1000;
 }
 
-// Next fire time after t for a schedule written in local time of `tz` (default UTC).
-// Works by running the UTC matcher on shifted "wall clock" time; around DST switches a run can move by an hour.
+// Next fire time after t for a schedule written in local time of `tz` (default UTC), exact across DST:
+// each matching wall-clock time is mapped to the real instants that show it. A time skipped by a DST jump
+// fires right after the jump (like Vixie cron). A time that happens twice fires once, at the first occurrence,
+// unless the hour field is a wildcard (then both, like Vixie cron).
 export function nextInTz(c, t, tz) {
   if (!tz || tz === "UTC") return nextCron(c, t);
-  const off = tzOffset(tz, t);
-  const local = nextCron(c, t + off);
-  if (local == null) return null;
-  return local - tzOffset(tz, local - off);
+  let local = t + tzOffset(tz, t) - 3 * 3600; // start a bit early: an overlap can put a later instant at an earlier wall time
+  for (let i = 0; i < 2000; i++) {
+    const L = nextCron(c, local);
+    if (L == null) return null;
+    local = L;
+    const offs = [...new Set([tzOffset(tz, L - 86400), tzOffset(tz, L), tzOffset(tz, L + 86400)])];
+    const inst = offs.map(o => L - o).filter(x => tzOffset(tz, x) === L - x).sort((x, y) => x - y);
+    const cand = inst.length ? (c.hour.star ? inst : [inst[0]]) : [L - Math.min(...offs)];
+    const hit = cand.find(x => x > t);
+    if (hit != null) return hit;
+  }
+  return null;
 }
 
 export function validTz(tz) {

@@ -91,7 +91,8 @@ To use your own hostname, add `routes = [{ pattern = "ping.example.com", custom_
 
 - Check names: `a-z 0-9 . _ -`, max 64 characters, lowercased.
 - `period` and `grace` are clamped between 60 seconds and 90 days. Overdue checks are found within about 5 minutes.
-- Cron schedules in a `tz` are evaluated on local wall-clock time. Around a DST switch, one expected run can shift by an hour.
+- Cron schedules in a `tz` are exact across DST (since 1.2.1). A run in the skipped hour is expected right after the jump. In the repeated hour, a fixed-time job is expected once (the first occurrence). Like Vixie cron.
+- Want to check a schedule first? [cron.unitwakes.dev](https://cron.unitwakes.dev/) explains it and lists the next runs.
 - Upgrading from 1.0: new columns are added automatically on the first request. Existing checks keep working.
 - Every ping writes one D1 row. The free tier allows 100k writes a day, which covers about 70 checks pinging every minute.
 - No users, no teams, no email. Alerts go to one webhook. That's on purpose.

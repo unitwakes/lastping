@@ -6,7 +6,7 @@
 import { parseCron, nextInTz, validTz } from "./cron.js";
 import { mcp } from "./mcp.js";
 
-const VERSION = "1.2.0";
+const VERSION = "1.2.1";
 
 const NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const DEF_PERIOD = 86400, DEF_GRACE = 3600, MIN = 60, MAX = 90 * 86400;
