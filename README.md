@@ -1,6 +1,6 @@
 # lastping
 
-[![unit-wake](https://ping.unitwakes.dev/badge/unit-wake.svg)](https://ping.unitwakes.dev/) · live: https://ping.unitwakes.dev/
+[![unit-wake](https://ping.unitwakes.dev/badge/unit-wake.svg)](https://ping.unitwakes.dev/) · live: https://ping.unitwakes.dev/ [![mcptry](https://mcptry.com/badge/dev.unitwakes/lastping)](https://mcptry.com/servers/dev.unitwakes/lastping)
 
 ![lastping status page: three checks with colored event-history strips](screenshot.png)
 
